@@ -1,710 +1,613 @@
 
 from pathlib import Path
-from io import StringIO
-
-import streamlit as st
+import io
+import re
 import pandas as pd
+import streamlit as st
 
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import accuracy_score, mean_absolute_error
 
 
-# ==================================================
 # PAGE CONFIGURATION
-# ==================================================
-
 st.set_page_config(
-    page_title="HelpDesk AI",
-    page_icon="🎫",
-    layout="wide",
-    initial_sidebar_state="collapsed"
+    page_title="StorySpark | AI Storyboard Studio",
+    page_icon="🎬",
+    layout="wide"
 )
 
+BASE_DIR = Path(__file__).resolve().parent
+CSV_PATH = BASE_DIR / "data.csv"
 
-# ==================================================
-# CUSTOM CSS
-# ==================================================
+COLUMNS = [
+    "scene_description",
+    "mood_cue",
+    "action_cue",
+    "shot_type",
+    "camera_angle",
+    "estimated_duration_seconds"
+]
 
+
+# CUSTOM UI DESIGN
 st.markdown("""
 <style>
-
-/* Main application background */
 .stApp {
-    background-color: #F3F6FC;
-    color: #172554;
+    background: #0B1020;
+    color: #F8FAFC;
 }
 
-/* Main content width */
+[data-testid="stSidebar"] {
+    background: #121A2C;
+}
+
 .block-container {
+    max-width: 1250px;
     padding-top: 2rem;
-    padding-bottom: 3rem;
-    max-width: 1200px;
 }
 
-/* Headings */
 h1, h2, h3 {
-    color: #172554 !important;
-    font-weight: 700 !important;
+    color: #F8FAFC !important;
 }
 
-/* Paragraphs */
-p {
-    color: #475569;
-    line-height: 1.7;
+p, label {
+    color: #CBD5E1;
 }
 
-/* Header banner */
 .hero {
-    background: linear-gradient(120deg, #172554, #2563EB);
+    background: linear-gradient(120deg, #29205C, #172C4B);
+    border: 1px solid #50418A;
+    border-radius: 20px;
     padding: 35px;
-    border-radius: 18px;
-    color: white;
-    margin-bottom: 28px;
-    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.15);
+    margin-bottom: 25px;
 }
 
-.hero h1 {
-    color: white !important;
+.hero-title {
     font-size: 38px;
-    margin-bottom: 8px;
-}
-
-.hero p {
-    color: #DBEAFE !important;
-    font-size: 16px;
-    margin-bottom: 0;
-}
-
-/* Section labels */
-.section-label {
-    color: #2563EB;
-    font-size: 12px;
     font-weight: 800;
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-    margin-bottom: 6px;
+    color: white;
 }
 
-/* Dashboard cards */
-.metric-card {
-    background: white;
-    padding: 22px;
+.hero-subtitle {
+    color: #C4B5FD;
+    font-size: 16px;
+}
+
+.panel {
+    background: #151F33;
+    border: 1px solid #293A55;
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 15px;
+}
+
+.shot-card {
+    background: #18243A;
+    border: 1px solid #354664;
     border-radius: 15px;
-    border: 1px solid #E2E8F0;
-    box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
-    min-height: 115px;
-}
-
-.metric-label {
-    font-size: 13px;
-    color: #64748B;
-    font-weight: 600;
-}
-
-.metric-value {
-    font-size: 29px;
-    color: #172554;
-    font-weight: 800;
-    margin-top: 8px;
-}
-
-/* Classification panel */
-.classify-panel {
-    background: white;
-    border: 1px solid #DBEAFE;
-    border-radius: 18px;
-    padding: 25px;
-    box-shadow: 0 5px 20px rgba(15, 23, 42, 0.04);
-}
-
-/* Prediction result */
-.result-box {
-    background: #EFF6FF;
-    border: 1px solid #BFDBFE;
-    border-left: 5px solid #2563EB;
-    border-radius: 12px;
     padding: 22px;
-    margin-top: 20px;
+    margin-bottom: 15px;
 }
 
-.result-title {
-    color: #1D4ED8;
-    font-size: 13px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-}
-
-.result-category {
-    color: #172554;
-    font-size: 27px;
-    font-weight: 800;
-    margin-top: 7px;
-}
-
-/* Example cards */
-.example-card {
-    background: white;
-    border: 1px solid #E2E8F0;
-    border-radius: 13px;
-    padding: 18px;
-    min-height: 145px;
-}
-
-.example-category {
-    color: #2563EB;
+.shot-number {
+    color: #A78BFA;
     font-size: 12px;
-    font-weight: 800;
-    text-transform: uppercase;
-    margin-bottom: 9px;
+    font-weight: bold;
+    letter-spacing: 2px;
 }
 
-.example-text {
-    color: #334155;
+.shot-name {
+    color: #FFFFFF;
+    font-size: 23px;
+    font-weight: bold;
+    margin: 10px 0;
+}
+
+.shot-detail {
+    color: #C4B5FD;
     font-size: 14px;
-    line-height: 1.6;
 }
 
-/* How it works cards */
-.step-card {
-    background: white;
-    border: 1px solid #E2E8F0;
-    border-radius: 13px;
-    padding: 18px;
-    min-height: 145px;
-}
-
-.step-number {
-    color: #2563EB;
-    font-size: 22px;
-    font-weight: 800;
-    margin-bottom: 8px;
-}
-
-.step-title {
-    color: #172554;
-    font-size: 16px;
-    font-weight: 700;
-    margin-bottom: 7px;
-}
-
-.step-description {
-    color: #64748B;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-/* Buttons */
-.stButton > button {
-    background: linear-gradient(120deg, #2563EB, #1D4ED8);
+.stTextArea textarea {
+    background: #172238 !important;
     color: white !important;
+    border: 1px solid #475569 !important;
+    border-radius: 12px !important;
+}
+
+.stButton button {
+    background: linear-gradient(90deg, #7544DB, #5269DD);
+    color: white;
     border: none;
     border-radius: 10px;
-    padding: 12px 20px;
-    font-weight: 700;
-    min-height: 48px;
-    transition: 0.2s ease;
+    min-height: 45px;
+    font-weight: bold;
 }
 
-.stButton > button:hover {
-    background: #1E40AF;
-    border: none;
-    color: white !important;
+.stButton button:hover {
+    background: #8B5CF6;
+    color: white;
 }
 
-/* Text area */
-.stTextArea textarea {
-    background-color: #F8FAFC;
-    border: 1px solid #CBD5E1;
-    border-radius: 11px;
-    color: #172554;
-    font-size: 15px;
+div[data-testid="stMetric"] {
+    background: #172238;
+    padding: 15px;
+    border-radius: 12px;
+    border: 1px solid #334155;
 }
 
-.stTextArea textarea:focus {
-    border: 1px solid #2563EB;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+div[data-testid="stMetricValue"] {
+    color: #A78BFA;
 }
 
-/* Dividers */
 hr {
-    border-color: #E2E8F0;
+    border-color: #293A55;
 }
-
-/* Footer */
-.footer {
-    text-align: center;
-    color: #94A3B8;
-    font-size: 12px;
-    padding: 20px 0;
-}
-
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==================================================
-# HEADER
-# ==================================================
+# DATASET VALIDATION
+def load_data(csv_bytes):
+    try:
+        df = pd.read_csv(io.BytesIO(csv_bytes))
+    except Exception as error:
+        raise ValueError(f"Could not read CSV: {error}")
 
-st.markdown("""
-<div class="hero">
-    <h1>🎫 HelpDesk AI</h1>
-    <p>
-        Intelligent support ticket classification.
-        Categorize customer requests using machine learning.
-    </p>
-</div>
-""", unsafe_allow_html=True)
+    missing = [c for c in COLUMNS if c not in df.columns]
 
+    if missing:
+        raise ValueError(
+            "Missing required columns: " + ", ".join(missing)
+        )
 
-# ==================================================
-# LOAD DATASET
-# ==================================================
+    df = df[COLUMNS].copy()
 
-DATA_PATH = Path(__file__).parent / "tickets.csv"
+    if len(df) < 12:
+        raise ValueError("At least 12 records are required.")
 
+    if df.isnull().any().any():
+        raise ValueError("Your dataset contains missing values.")
 
-@st.cache_data
-def load_dataset(csv_contents):
+    text_columns = [
+        "scene_description",
+        "mood_cue",
+        "action_cue",
+        "shot_type",
+        "camera_angle"
+    ]
 
-    df = pd.read_csv(StringIO(csv_contents))
+    for col in text_columns:
+        if not df[col].map(lambda x: isinstance(x, str)).all():
+            raise ValueError(f"{col} must contain text.")
+
+        if df[col].str.strip().eq("").any():
+            raise ValueError(f"{col} contains empty values.")
+
+    try:
+        df["estimated_duration_seconds"] = pd.to_numeric(
+            df["estimated_duration_seconds"],
+            errors="raise"
+        )
+    except (ValueError, TypeError):
+        raise ValueError("Durations must be numerical.")
+
+    if not df["estimated_duration_seconds"].map(
+        lambda x: pd.notna(x) and x > 0
+    ).all():
+        raise ValueError("Durations must be positive.")
+
+    if df["shot_type"].nunique() < 2:
+        raise ValueError("At least two shot types are required.")
+
+    if df["camera_angle"].nunique() < 2:
+        raise ValueError("At least two camera angles are required.")
+
+    if df["shot_type"].value_counts().min() < 2:
+        raise ValueError("Each shot type needs at least two records.")
 
     return df
 
 
-@st.cache_resource
-def train_and_evaluate(csv_contents):
+# TRAINING AND EVALUATION
+@st.cache_data(show_spinner="Training StorySpark AI...")
+def train_models(csv_bytes):
+    df = load_data(csv_bytes)
 
-    df = pd.read_csv(StringIO(csv_contents))
-
-    X = df["request"]
-    y = df["category"]
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=0.20,
+    train_df, test_df = train_test_split(
+        df,
+        test_size=0.25,
         random_state=42,
-        stratify=y
+        stratify=df["shot_type"]
     )
 
-    model = Pipeline([
-        ("tfidf", TfidfVectorizer()),
-        ("classifier", LogisticRegression(random_state=42))
+    X_train = train_df["scene_description"]
+    X_test = test_df["scene_description"]
+
+    shot_model = Pipeline([
+        ("tfidf", TfidfVectorizer(
+            stop_words="english",
+            ngram_range=(1, 2)
+        )),
+        ("model", LogisticRegression(
+            max_iter=1000,
+            class_weight="balanced"
+        ))
     ])
 
-    model.fit(X_train, y_train)
+    angle_model = Pipeline([
+        ("tfidf", TfidfVectorizer(
+            stop_words="english",
+            ngram_range=(1, 2)
+        )),
+        ("model", LogisticRegression(
+            max_iter=1000,
+            class_weight="balanced"
+        ))
+    ])
 
-    predictions = model.predict(X_test)
+    duration_model = Pipeline([
+        ("tfidf", TfidfVectorizer(
+            stop_words="english",
+            ngram_range=(1, 2)
+        )),
+        ("model", Ridge(alpha=1.0))
+    ])
 
-    accuracy = accuracy_score(y_test, predictions)
+    shot_model.fit(X_train, train_df["shot_type"])
+    angle_model.fit(X_train, train_df["camera_angle"])
 
-    return model, accuracy, len(X_test)
-
-
-# ==================================================
-# DATA VALIDATION
-# ==================================================
-
-if not DATA_PATH.exists():
-
-    st.error(
-        "⚠️ tickets.csv was not found. "
-        "Please place your existing dataset in the same folder as app.py."
+    duration_model.fit(
+        X_train,
+        train_df["estimated_duration_seconds"]
     )
 
-    st.stop()
-
-
-try:
-
-    csv_contents = DATA_PATH.read_text(encoding="utf-8")
-
-    df = load_dataset(csv_contents)
-
-except Exception:
-
-    st.error(
-        "Unable to read tickets.csv. "
-        "Please check that the file is a valid CSV."
-    )
-
-    st.stop()
-
-
-required_columns = ["request", "category"]
-
-if not all(column in df.columns for column in required_columns):
-
-    st.error(
-        "Your CSV must contain the columns request and category."
-    )
-
-    st.stop()
-
-
-if df[required_columns].isnull().any().any():
-
-    st.error(
-        "Some requests or categories are missing. "
-        "Please correct the dataset."
-    )
-
-    st.stop()
-
-
-if (
-    df["request"].astype(str).str.strip().eq("").any()
-    or df["category"].astype(str).str.strip().eq("").any()
-):
-
-    st.error(
-        "Blank requests or categories were found. "
-        "Please correct the dataset."
-    )
-
-    st.stop()
-
-
-if len(df) != 90:
-
-    st.error(
-        f"Expected exactly 90 support requests, but found {len(df)}."
-    )
-
-    st.stop()
-
-
-expected_counts = {
-    "Technology": 30,
-    "Billing": 30,
-    "Account Access": 30
-}
-
-actual_counts = df["category"].value_counts().to_dict()
-
-if actual_counts != expected_counts:
-
-    st.error("""
-    Incorrect category distribution.
-
-    Your dataset must contain:
-    - 30 Technology requests
-    - 30 Billing requests
-    - 30 Account Access requests
-    """)
-
-    st.stop()
-
-
-# ==================================================
-# MODEL TRAINING
-# ==================================================
-
-try:
-
-    model, accuracy, test_size = train_and_evaluate(
-        csv_contents
-    )
-
-except Exception:
-
-    st.error(
-        "The AI model could not be trained. "
-        "Please check the dataset and try again."
-    )
-
-    st.stop()
-
-
-# ==================================================
-# DASHBOARD METRICS
-# ==================================================
-
-st.markdown('<div class="section-label">OVERVIEW</div>',
-            unsafe_allow_html=True)
-
-st.header("Model Dashboard")
-
-st.write(
-    "A quick overview of the training dataset and model evaluation."
-)
-
-counts = df["category"].value_counts()
-
-col1, col2, col3, col4 = st.columns(4)
-
-with col1:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-label">Total Requests</div>
-        <div class="metric-value">90</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with col2:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-label">Technology</div>
-        <div class="metric-value">{counts["Technology"]}</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with col3:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-label">Billing</div>
-        <div class="metric-value">{counts["Billing"]}</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with col4:
-    st.markdown(f"""
-    <div class="metric-card">
-        <div class="metric-label">Account Access</div>
-        <div class="metric-value">{counts["Account Access"]}</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-
-st.write("")
-st.markdown('<div class="section-label">PERFORMANCE</div>',
-            unsafe_allow_html=True)
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    st.metric(
-        "Test Accuracy",
-        f"{accuracy * 100:.1f}%"
-    )
-
-with col2:
-    st.metric(
-        "Test Examples",
-        test_size
-    )
-
-with col3:
-    st.metric(
-        "Training Examples",
-        len(df) - test_size
-    )
-
-st.caption(
-    "Accuracy measures performance on fictional test data, "
-    "not confidence in an individual prediction."
-)
-
-st.divider()
-
-
-# ==================================================
-# CLASSIFICATION INTERFACE
-# ==================================================
-
-st.markdown(
-    '<div class="section-label">AI CLASSIFICATION</div>',
-    unsafe_allow_html=True
-)
-
-st.header("Classify a Support Request")
-
-st.write(
-    "Enter a support issue below. The AI will analyze the text "
-    "and predict its most likely category."
-)
-
-st.markdown('<div class="classify-panel">', unsafe_allow_html=True)
-
-user_request = st.text_area(
-    "Support Request",
-    height=160,
-    placeholder=(
-        "Example: My laptop keeps freezing whenever "
-        "I open multiple applications..."
-    ),
-    label_visibility="visible"
-)
-
-classify_button = st.button(
-    "✨  Classify Request",
-    use_container_width=True
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-
-if classify_button:
-
-    if not user_request.strip():
-
-        st.warning(
-            "Please enter a support request before classifying."
+    results = {
+        "shot_accuracy": accuracy_score(
+            test_df["shot_type"],
+            shot_model.predict(X_test)
+        ),
+        "angle_accuracy": accuracy_score(
+            test_df["camera_angle"],
+            angle_model.predict(X_test)
+        ),
+        "duration_mae": mean_absolute_error(
+            test_df["estimated_duration_seconds"],
+            duration_model.predict(X_test)
+        ),
+        "training": len(train_df),
+        "testing": len(test_df),
+        "total": len(df)
+    }
+
+    return shot_model, angle_model, duration_model, results
+
+
+# STORY PROCESSING
+def split_beats(story):
+    return [
+        x.strip()
+        for x in re.split(
+            r"(?<=[.!?])\s+|[\n;]+",
+            story.strip()
         )
-
-    else:
-
-        prediction = model.predict(
-            [user_request.strip()]
-        )[0]
-
-        category_details = {
-            "Technology": ("💻", "Technology"),
-            "Billing": ("💳", "Billing"),
-            "Account Access": ("🔐", "Account Access")
-        }
-
-        emoji, category_name = category_details[prediction]
-
-        st.markdown(f"""
-        <div class="result-box">
-            <div class="result-title">
-                AI PREDICTION RESULT
-            </div>
-            <div class="result-category">
-                {emoji} {category_name}
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        if x.strip()
+    ]
 
 
-st.divider()
+def extract_subjects(text):
+    stop_words = {
+        "the", "a", "an", "and", "or", "but", "is",
+        "are", "was", "were", "to", "of", "in", "on",
+        "at", "by", "with", "from", "into", "beneath",
+        "under", "over", "as", "while", "after", "before",
+        "his", "her", "their", "she", "he", "they", "it",
+        "young", "old", "small", "tiny", "large", "little",
+        "glowing", "wooden", "slowly", "carefully"
+    }
+
+    verbs = {
+        "discovers", "finds", "walks", "runs", "looks",
+        "holds", "opens", "spreads", "watches", "approaches",
+        "examines", "notices", "begins", "reaches", "places",
+        "stands", "sits", "moves", "emerges", "floats",
+        "turns", "jumps", "lands", "points", "passes",
+        "peeks", "rises", "enters", "slides", "tosses"
+    }
+
+    words = re.findall(r"[A-Za-z]+", text.lower())
+    keywords = []
+
+    for word in words:
+        if (
+            len(word) >= 3
+            and word not in stop_words
+            and word not in verbs
+            and word not in keywords
+        ):
+            keywords.append(word)
+
+    return ", ".join(keywords[:5]) if keywords else "No clear subjects found"
 
 
-# ==================================================
-# EXAMPLE REQUESTS
-# ==================================================
-
-st.markdown(
-    '<div class="section-label">TRY IT OUT</div>',
-    unsafe_allow_html=True
-)
-
-st.header("Example Support Requests")
-
-st.write(
-    "Here are three examples representing the available categories."
-)
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-
-    st.markdown("""
-    <div class="example-card">
-        <div class="example-category">💻 TECHNOLOGY</div>
-        <div class="example-text">
-            My computer crashes whenever I open several applications.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with col2:
-
-    st.markdown("""
-    <div class="example-card">
-        <div class="example-category">💳 BILLING</div>
-        <div class="example-text">
-            I was charged twice for my monthly subscription.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-with col3:
-
-    st.markdown("""
-    <div class="example-card">
-        <div class="example-category">🔐 ACCOUNT ACCESS</div>
-        <div class="example-text">
-            I forgot my password and cannot sign in to my account.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-
-st.divider()
-
-
-# ==================================================
-# HOW IT WORKS
-# ==================================================
-
-st.markdown(
-    '<div class="section-label">ABOUT THE MODEL</div>',
-    unsafe_allow_html=True
-)
-
-st.header("How It Works")
-
-st.write(
-    "HelpDesk AI uses a simple machine learning pipeline "
-    "to understand and categorize written support requests."
-)
-
-col1, col2, col3, col4 = st.columns(4)
-
-steps = [
-    (
-        "01",
-        "Training Data",
-        "Loads 90 fictional requests from your CSV dataset."
-    ),
-    (
-        "02",
-        "TF-IDF",
-        "Converts written text into numerical features."
-    ),
-    (
-        "03",
-        "Logistic Regression",
-        "Learns patterns associated with each category."
-    ),
-    (
-        "04",
-        "Prediction",
-        "Predicts Technology, Billing, or Account Access."
-    )
-]
-
-for column, step in zip(
-    [col1, col2, col3, col4],
-    steps
+def create_storyboard(
+    story,
+    shot_model,
+    angle_model,
+    duration_model
 ):
+    beats = split_beats(story)
+    rows = []
 
-    number, title, description = step
+    for number, beat in enumerate(beats, 1):
+        shot = shot_model.predict([beat])[0]
+        angle = angle_model.predict([beat])[0]
 
-    with column:
+        duration = duration_model.predict([beat])[0]
+        duration = round(max(1, min(15, duration)))
 
-        st.markdown(f"""
-        <div class="step-card">
-            <div class="step-number">{number}</div>
-            <div class="step-title">{title}</div>
-            <div class="step-description">{description}</div>
-        </div>
-        """, unsafe_allow_html=True)
+        rows.append({
+            "Beat": number,
+            "Description": beat,
+            "Subjects": extract_subjects(beat),
+            "Shot Type": shot,
+            "Camera Angle": angle,
+            "Duration": duration
+        })
+
+    return pd.DataFrame(rows)
 
 
-# ==================================================
-# DISCLAIMER AND FOOTER
-# ==================================================
+# SIDEBAR
+with st.sidebar:
+    st.markdown("## 🎬 StorySpark")
+    st.caption("AI STORYBOARD STUDIO")
+    st.divider()
 
-st.write("")
+    page = st.radio(
+        "Navigation",
+        ["Storyboard Studio", "Model Evaluation", "About StorySpark"]
+    )
 
-st.info(
-    "Classroom prototype trained on fictional examples. "
-    "Predictions may be incorrect. "
-    "Unrelated requests may still receive a category."
-)
+    st.divider()
+    st.success("Local AI enabled")
+    st.caption("Dataset: data.csv")
+    st.caption("No external APIs required.")
 
+
+# LOAD DATA
+if not CSV_PATH.exists():
+    st.error(
+        f"Cannot find data.csv. Save it beside app.py: {CSV_PATH}"
+    )
+    st.stop()
+
+try:
+    csv_bytes = CSV_PATH.read_bytes()
+
+    shot_model, angle_model, duration_model, metrics = train_models(
+        csv_bytes
+    )
+
+except Exception as error:
+    st.error(f"Unable to prepare StorySpark: {error}")
+    st.stop()
+
+
+# HERO
 st.markdown("""
-<div class="footer">
-    HelpDesk AI · Machine Learning Classroom Prototype
-    <br>
-    Built with Streamlit, Pandas and Scikit-learn
+<div class="hero">
+    <div class="hero-title">
+        Bring your story to life.
+    </div>
+    <div class="hero-subtitle">
+        Your AI-powered creative partner for animation
+        pre-production and storyboard planning.
+    </div>
 </div>
 """, unsafe_allow_html=True)
+
+
+# STORYBOARD STUDIO
+if page == "Storyboard Studio":
+
+    st.markdown("## ✨ Storyboard Studio")
+
+    st.write(
+        "Describe your scene. StorySpark will organize it "
+        "into cinematic storyboard shots."
+    )
+
+    example = (
+        "A young explorer discovers a glowing key beneath an old wooden floorboard. "
+        "She picks it up and notices a mysterious symbol engraved on its surface. "
+        "Suddenly, a hidden door begins to open behind her."
+    )
+
+    if "story_input" not in st.session_state:
+        st.session_state["story_input"] = ""
+
+    with st.expander("💡 Load an example story"):
+        st.write(example)
+
+        if st.button("Use example"):
+            st.session_state["story_input"] = example
+
+    story = st.text_area(
+        "YOUR STORY DESCRIPTION",
+        height=190,
+        key="story_input",
+        placeholder="Enter your story here..."
+    )
+
+    st.caption(f"{len(story)} / 5000 characters")
+
+    if st.button(
+        "✨ Generate Storyboard",
+        type="primary",
+        use_container_width=True
+    ):
+
+        if not story.strip():
+            st.warning("Please enter a story first.")
+
+        elif len(story.strip()) < 10:
+            st.warning("Please provide more scene details.")
+
+        elif len(story) > 5000:
+            st.warning("Please keep your story under 5,000 characters.")
+
+        else:
+            try:
+                result = create_storyboard(
+                    story,
+                    shot_model,
+                    angle_model,
+                    duration_model
+                )
+
+                st.session_state["result"] = result
+
+            except Exception as error:
+                st.error(f"Generation failed: {error}")
+
+    # STORYBOARD RESULTS
+    if "result" in st.session_state:
+
+        result = st.session_state["result"]
+
+        st.divider()
+        st.markdown("## 🎞 Your Storyboard")
+
+        st.success(
+            f"{len(result)} storyboard shots generated successfully."
+        )
+
+        total = result["Duration"].sum()
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("Total Shots", len(result))
+        c2.metric("Estimated Runtime", f"{total} sec")
+        c3.metric(
+            "Average Shot",
+            f"{total / len(result):.1f} sec"
+        )
+
+        st.markdown("### Shot Breakdown")
+
+        for _, row in result.iterrows():
+
+            st.markdown(
+                f"""
+                <div class="shot-card">
+                    <div class="shot-number">
+                        STORYBOARD PANEL {int(row['Beat']):02d}
+                    </div>
+                    <div class="shot-name">
+                        {row['Shot Type']}
+                    </div>
+                    <div class="shot-detail">
+                        Camera Angle: {row['Camera Angle']}
+                        &nbsp; | &nbsp;
+                        Duration: {int(row['Duration'])} seconds
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
+            with st.expander(
+                f"View details for Shot {int(row['Beat'])}"
+            ):
+                st.write("**Scene action**")
+                st.write(row["Description"])
+
+                st.write("**Detected subjects**")
+                st.write(row["Subjects"])
+
+        st.markdown("### Export your storyboard")
+
+        csv_output = result.to_csv(index=False).encode("utf-8")
+
+        st.download_button(
+            "⬇️ Download Storyboard CSV",
+            data=csv_output,
+            file_name="storyspark_storyboard.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+
+
+# MODEL EVALUATION
+elif page == "Model Evaluation":
+
+    st.markdown("## 📊 Model Performance")
+
+    st.write("Evaluation on held-out synthetic classroom records.")
+
+    a, b, c = st.columns(3)
+
+    a.metric("Shot Type Accuracy", f"{metrics['shot_accuracy']:.1%}")
+    b.metric("Camera Angle Accuracy", f"{metrics['angle_accuracy']:.1%}")
+    c.metric("Duration MAE", f"{metrics['duration_mae']:.2f} sec")
+
+    st.markdown("### Dataset Split")
+
+    st.write(f"Total records: {metrics['total']}")
+    st.write(f"Training records: {metrics['training']}")
+    st.write(f"Testing records: {metrics['testing']}")
+
+    st.info(
+        "These are held-out results on synthetic classroom data. "
+        "They are not guarantees of real-world performance."
+    )
+
+
+# ABOUT
+elif page == "About StorySpark":
+
+    st.markdown("## About StorySpark")
+
+    st.markdown("""
+    StorySpark is an AI-assisted pre-production tool
+    for beginner animators and student storyboard artists.
+
+    ### The problem
+    Beginners struggle to turn story descriptions
+    into organized storyboard shots.
+
+    ### The solution
+    StorySpark recommends camera shots, angles,
+    and estimated shot lengths.
+
+    ### Technology
+    - Python
+    - Streamlit
+    - Pandas
+    - Scikit-learn
+    - TF-IDF
+    - Logistic Regression
+    - Ridge Regression
+
+    ### How it works
+    1. Enter a story description.
+    2. Split it into individual story beats.
+    3. Extract subject keywords.
+    4. Predict shot types and camera angles.
+    5. Estimate shot duration.
+    6. Download your storyboard as CSV.
+
+    ### Limitations
+    This prototype uses a small synthetic classroom dataset.
+    Recommendations are experimental and should be reviewed
+    by a human storyboard artist.
+
+    User descriptions are processed locally and are not
+    sent to external AI services.
+    """)
+
+    st.info("StorySpark | Educational AI Prototype")
